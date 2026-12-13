@@ -3,21 +3,28 @@ import assert from 'node:assert/strict'
 import { createRoleDelegation, roleSnapshot, rolePrompt, assertRoleAuthorized } from '../lib/roles.js'
 import plugin from '../lib/index.js'
 
-function fixture({ saved = {}, roles, failWrite = false, failStart = false } = {}) {
+function fixture({ saved = {}, roles, failWrite = false, failStart = false,
+  selection = { allowedRoutes: () => ['a', 'b'].map(model => ({ provider: 'p', model })) },
+  spawn = { continuable: true },
+} = {}) {
   const tools = new Map(), handlers = new Map(), children = [], disposers = []
   let starts = 0
   let settings = { defaultRoute: { provider: 'global', model: 'global' }, sessionSelections: { parent: { provider: 'session', model: 'session' } }, roles: roles || { a: { displayName: 'Alpha', description: 'Alpha tasks', instructions: 'PRESET_ALPHA', provider: 'p', model: 'a', reasoningEffort: 'low' }, b: { displayName: 'Beta', description: 'Beta tasks', instructions: 'PRESET_BETA', provider: 'p', model: 'b' } } }
   const parent = { id: 'parent', options: { provider: 'p', model: 'base' }, model: { current: () => ({ provider: 'p', model: 'base' }), select() {} }, session: { header: {}, snapshotEvents: () => [{ type: 'subagent/model-selection-policy', data: { allowedModels: ['a', 'b'].map(model => ({ provider: 'p', model })) } }] } }
   const llmCalls = []
   const llm = { resolveModelInfo: async () => ({ reasoning: { efforts: [{ id: 'low' }] } }), resolveCallConfig: async route => { llmCalls.push({ ...route }); return route } }
-  const provider = { prepareContinuable() {}, inheritsParentContext: false, capabilities: { agentOptions: true, depthLimit: true } }
+  const provider = { inheritsParentContext: false, capabilities: { agentOptions: true, depthLimit: true }, ...spawn }
   const scoped = {
+    get: key => key === 'subagentModelSelection' ? selection : undefined,
     storage: { backend: { get: () => ({ kv: { open: async () => ({ loadAll: async () => ({ tables: { bindings: structuredClone(saved) } }), putRecord: async (_table, id, record) => { if (failWrite) throw new Error('disk unavailable'); saved[id] = structuredClone(record) }, close: async () => {} }) } }) } },
     tools: { get: name => name === 'subagent' ? {} : tools.get(name), register: def => { tools.set(def.name, def); return () => tools.delete(def.name) } },
     subagents: { getProvider: () => provider, resolveMaxDepth: () => 3, startActivation: async spec => {
       starts++
       if (failStart) throw new Error('start rejected')
-      let selected = spec.request.agentOptions
+      assert.equal('request' in spec, false)
+      assert.equal(spec.parent, parent)
+      assert.equal(spec.delivery, 'parent')
+      let selected = spec.agentOptions
       const child = { id: spec.childId, options: selected, session: { header: { origin: 'subagent', parentSession: 'parent' } }, model: { current: () => selected, select: value => { selected = value } } }
       if (handlers.has('agent/created')) await handlers.get('agent/created')({ agent: child, source: 'startup', signal: spec.signal })
       children.push({ child, spec, route: () => selected })
@@ -33,13 +40,54 @@ function fixture({ saved = {}, roles, failWrite = false, failStart = false } = {
 
 test('explicit role beats session/global routes and includes preset/task/additional guidance', async () => {
   const f = fixture(); await f.ready()
-  const result = await f.call('a')
+  const result = await f.call('a', { cwd: 'example' })
   assert.deepEqual(f.children[0].route(), { provider: 'p', model: 'a', reasoningEffort: 'low' })
   assert.equal(result.subagentId, f.children[0].child.id)
-  assert.equal(f.children[0].spec.request.maxDepth, 3)
-  for (const token of ['PRESET_ALPHA', 'TASK_TOKEN', 'EXTRA_TOKEN']) assert.ok(f.children[0].spec.request.prompt[0].text.includes(token))
+  const { spec } = f.children[0]
+  assert.equal(spec.maxDepth, 3)
+  assert.equal(spec.cwd, 'example')
+  assert.deepEqual(spec.agentOptions, result.route)
+  for (const token of ['PRESET_ALPHA', 'TASK_TOKEN', 'EXTRA_TOKEN']) assert.ok(spec.prompt[0].text.includes(token))
   assert.equal(f.saved[result.subagentId].snapshot.revision, result.role_revision)
   await f.dispose()
+})
+
+test('0.2.2-rc.3+ uses flat activation with the first recorded policy, not the current defaults', async () => {
+  const f = fixture({ spawn: { prepareContinuable() {} }, selection: { current() { throw new Error('not a live policy') } } })
+  await f.ready()
+  f.parent.session.snapshotEvents = () => ['a', 'b'].map(model => ({ type: 'subagent/model-selection-policy', data: { allowedModels: [{ provider: 'p', model }] } }))
+  await f.call('a')
+  await assert.rejects(f.call('b'), /not authorized/)
+  assert.equal(f.starts(), 1)
+  await f.dispose()
+})
+
+test('0.3 samples live authorization for every delegation, never stale Session grants', async () => {
+  let allowed = [{ provider: 'p', model: 'b' }]
+  const f = fixture({ selection: { allowedRoutes: () => allowed } })
+  await f.ready()
+  await assert.rejects(f.call('a'), /not authorized/)
+  await f.call('b')
+  allowed = undefined
+  await assert.rejects(f.call('b'), /not authorized/)
+  f.parent.model.current = () => ({ provider: 'p', model: 'a' })
+  await f.call('a')
+  assert.equal(f.starts(), 2)
+  await f.dispose()
+  const missing = fixture({ selection: null }); await missing.ready()
+  await assert.rejects(missing.call('a'), /not authorized/)
+  assert.equal(missing.starts(), 0)
+  await missing.dispose()
+})
+
+test('invalid spawn capabilities reject before saving or starting', async () => {
+  for (const spawn of [{}, { continuable: false, prepareContinuable() {} }, { continuable: true, inheritsParentContext: true }, { continuable: true, capabilities: { agentOptions: true } }]) {
+    const f = fixture({ spawn }); await f.ready()
+    await assert.rejects(f.call('a'), /continuable spawn provider/)
+    assert.equal(f.starts(), 0)
+    assert.deepEqual(f.saved, {})
+    await f.dispose()
+  }
 })
 
 test('concurrent roles persist distinct reserved identities and immutable snapshots', async () => {

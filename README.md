@@ -1,8 +1,10 @@
 # dsh-subagent-conductor
 
+**0.3.0 — Breaking change / 兼容性变更**: Requires DSH 0.2.2-rc.3 or newer within the range below. On earlier supported hosts, pin `dsh-subagent-conductor@0.2.10`. 最低版本提高至 DSH 0.2.2-rc.3，更早的兼容宿主请保留插件 0.2.10。
+
 ## English
 
-**Portable settings transport** — the plugin now resolves its settings scope on both the `settingsScope` (≤ 0.1.5) and `configForms` (≥ 0.1.7-rc.1) hosts, so the composer selector and Settings card keep working across the rename.
+**DSH compatibility: `>=0.2.2-rc.3 <0.4.0-0`.** This build uses flat managed activations only. On DSH 0.3, explicit role calls consult the live Host model allowlist; disabling selection restricts them to the parent route. On 0.2.2 the recorded Session policy applies.
 
 Lifecycle-safe subagent routing settings for DeepSeek Harness Web: per-root-session provider/model/reasoning-effort selection in the composer, role templates with a visual editor, and a global default route. It does not patch DSH, does not replace or wrap the stock `subagent` / `subagent_fork` tools, and adds explicit role delegation through `subagent_role` using the official managed activation service.
 
@@ -30,13 +32,13 @@ The official layer is read from the child's creation-time `AgentOptions` snapsho
 
 ### Relationship to the official subagent settings page
 
-DSH ships `@deepseek-ai/dsh-client-ui-settings-subagent` (since 0.1.7-alpha.1, unchanged through 0.2.1-rc.2), which edits the agent loop's **limits**: `maxDepth` (how deep delegation may recurse) and `maxActiveSubagents` (how many children may run at once). That is a different question from this bundle's:
+DSH's official subagent page owns depth and concurrency limits and, on 0.3, model-selection policy and defaults. Conductor supplies session and role choices, not permission to use additional models:
 
 | | official subagent page | this bundle |
 |---|---|---|
 | question | how much delegation is allowed | which route a child gets |
 | scope | one value for the deployment | per root session / role / global |
-| fields | `maxDepth`, `maxActiveSubagents` | `provider`, `model`, `reasoningEffort` |
+| fields | `maxDepth`, `maxActiveSubagents`, model policy and default | `provider`, `model`, `reasoningEffort` |
 | surface | Settings page | Settings page + composer selector |
 
 Both may be installed together; neither shadows the other. This bundle deliberately declares **no** depth or concurrency fields — duplicating a limit would create two sources of truth for one value.
@@ -68,7 +70,7 @@ The selector renders on the left of the main model seat (`conversation.input.rig
 
 ## Settings card
 
-The card registers on both settings seats, because DSH moved it: on ≤ 0.1.5 it is a card under **Settings → Plugins** (`settings.plugin.item`), and on 0.1.7-rc.2 — which removed that slot — it is the configuration page of the `subagent-conductor` bundle row in the **插件** panel (the first sidebar panel icon) (`plugins.row.config`, keyed `<package name>#<row id>`). On 0.1.7-rc.2 the same card is also a first-class page one click deep in 设置 (`settings.section`, id `yotk-subagent-conductor`, order 62), so it stays reachable from the settings list as well as from its bundle row, and on that page and on the row's configuration page it starts expanded instead of collapsed (the Plugins-list card on ≤ 0.1.5 keeps its collapsed default). Both seats manage:
+The same expanded card is available from **Settings → YOTK · Conductor** (`settings.section`) and the `subagent-conductor` bundle row in **Plugins** (`plugins.row.config`). Both seats manage:
 
 - global default route (provider/model pair plus optional effort),
 - the default role (applied only when no root-session selection exists),
@@ -103,7 +105,7 @@ Only keys this version's `Config` declares are accepted; `subagentProvider`, `ba
 dsh plugin --profile web add dsh-subagent-conductor
 ```
 
-Restart the existing DSH Web process afterwards: the Host scans the browser plugin roster at startup, so the composer selector and the Settings card appear only after that restart. Then open the Subagent Conductor settings — on ≤ 0.1.5 **Settings → Plugins → Subagent Conductor**, on 0.1.7-rc.2 the `subagent-conductor` row's configuration page in the **插件** panel (the first sidebar panel icon) — to manage the global default route and the default role.
+Restart the existing DSH Web process afterwards: the Host scans the browser plugin roster at startup, so the composer selector and the Settings card appear only after that restart. Then open **Settings → YOTK · Conductor** to manage the global default route and the default role.
 
 Local development, from this package directory:
 

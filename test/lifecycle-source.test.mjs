@@ -250,6 +250,27 @@ test('client registers official slots and removes its style', () => {
   assert.doesNotMatch(client, /document\.body\.appendChild/)
 })
 
+test('model catalog follows the mounted namespace without retrying rejected calls on the legacy endpoint', async () => {
+  const { ctx, registered, dispose } = makeCtx({ slots: ['conversation.input.right'] })
+  let models
+  let legacyCalls = 0
+  const remote = { session: { modelCatalog: async () => { legacyCalls++; return { ok: true, value: { groups: ['old'] } } } } }
+  ctx.get = key => key === 'remote' ? remote : key === 'remote.models' ? models : undefined
+  loadClientPlugin().apply(ctx)
+  const api = registered[0].component({}).props.api
+  assert.deepEqual((await api.llm.models()).result.value.groups, ['old'])
+  models = { catalog: async () => ({ ok: true, value: { groups: ['new'] } }) }
+  assert.deepEqual((await api.llm.models()).result.value.groups, ['new'])
+  const denied = { ok: false, error: { message: 'denied' } }
+  models.catalog = async () => denied
+  assert.equal((await api.llm.models()).result, denied)
+  remote.models = models
+  models = undefined
+  assert.equal((await api.llm.models()).result, denied)
+  assert.equal(legacyCalls, 1)
+  dispose()
+})
+
 test('client declares dotted remote services and no legacy connection', () => {
   // NEITHER settings transport may appear in exports.inject: cordis treats every
   // inject name as a REQUIRED gate, so declaring the optional transport leaves the

@@ -67,7 +67,7 @@ const loopSource = hostSources('dsh-agent-loop')
 const subagentSource = hostSources('dsh-subagent')
 const version = hostVersion()
 const readable = agentSource !== undefined && loopSource !== undefined && subagentSource !== undefined
-// The plugin supports `>=0.1.2-rc.1 <0.3.0-0` and splits its routing on ONE host
+// The plugin supports `>=0.2.2-rc.3 <0.4.0-0` and splits its routing on ONE host
 // capability: a durable `agent.model.select()` usable from the awaited
 // `agent/created` boundary. Which release first shipped it inside that range is
 // NOT verified, so this guard branches on the INSTALLED host's own vocabulary
@@ -84,7 +84,7 @@ test(`${hostIdentity}: creation-time routing contract (durable model selection)`
   t.diagnostic(`${hostIdentity} detects a durable model selection; asserting the creation-time boundary`)
   // The conductor reads the official layer from the child's creation-time
   // AgentOptions snapshot, so the Host must still resolve it there.
-  assert.match(subagentSource, /resolveChildAgentOptions\(parent, request\.agentOptions, childDepth\)/, `${hostIdentity}: child AgentOptions are no longer resolved at creation`)
+  assert.match(subagentSource, /resolveChildAgentOptions\(parent, (?:request|spec)\.agentOptions, childDepth\)/, `${hostIdentity}: child AgentOptions are no longer resolved at creation`)
   // Creation routing is legal only because listeners of `agent/created` complete
   // before the child is announced as created / its first input is admitted.
   assert.match(agentSource, /\bserial\([^)]*["']agent\/created["']/, `${hostIdentity}: agent/created is no longer a serial (awaited) dispatch`)
